@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BiologyCERQuestionBank",
+  "type": "object",
+  "required": [
+    "unit",
+    "cycles",
+    "questions"
+  ],
+  "properties": {
+    "unit": {
+      "type": "string"
+    },
+    "cycles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "question_id",
+          "cycle",
+          "sub_unit",
+          "is_active",
+          "scenario",
+          "prompt_text",
+          "cer_rubric",
+          "peer_quick_chips"
+        ],
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "cycle": {
+            "type": "string",
+            "enum": [
+              "Cycle 1",
+              "Cycle 2",
+              "Cycle 3"
+            ]
+          },
+          "sub_unit": {
+            "type": "string"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "source_worksheet": {
+            "type": "string"
+          },
+          "scenario": {
+            "type": "string"
+          },
+          "prompt_text": {
+            "type": "string"
+          },
+          "cer_rubric": {
+            "type": "object",
+            "required": [
+              "claim",
+              "evidence",
+              "reasoning",
+              "counter_argument_focus"
+            ]
+          },
+          "peer_quick_chips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

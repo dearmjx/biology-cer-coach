@@ -1,0 +1,19 @@
+# Secrets (Strict Isolation)
+**/.env
+**/.env.local
+**/.env.production
+
+# Databases & Research Logs (PDPA Protected)
+**/*.sqlite
+**/*.sqlite-wal
+**/*.sqlite-shm
+**/*.db
+exports/*.csv
+
+# Dependencies & Build
+node_modules/
+frontend/dist/
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
