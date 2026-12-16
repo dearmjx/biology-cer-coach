@@ -147,8 +147,17 @@ function upsertBySessionId_(sheet, sessionId, rowValues, preserveColsRange) {
 function doPost(e) {
   const lock = LockService.getScriptLock();
   try {
+    const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+
+    // Defense-in-depth: validate shared secret stored in Project Settings -> Script Properties
+    const expectedSecret = PropertiesService.getScriptProperties().getProperty('SHEETS_WEBHOOK_SECRET');
+    if (expectedSecret && body.secret !== expectedSecret) {
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
     lock.waitLock(10000);
-    const body = JSON.parse(e.postData.contents || '{}');
     const records = Array.isArray(body.records) ? body.records : [];
     const pushedAt = body.pushed_at || new Date().toISOString();
 

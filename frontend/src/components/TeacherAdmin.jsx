@@ -777,10 +777,16 @@ export default function TeacherAdmin({ onQuestionChanged }) {
                   ซิงก์ข้อมูล Draft 1 → Draft 2 → Draft 3, คะแนน CER, คำวิจารณ์เพื่อน และ QC Flags แบบ PDPA นิรนามขึ้น Google Sheets อัตโนมัติ 4 แท็บ (ไม่ส่งชื่อจริงนักเรียน)
                 </p>
               </div>
-              <span className={`light-badge ${overview?.sheetsWebhookConfigured ? 'light-green' : 'light-yellow'}`}>
-                <span className="light-dot" />
-                {overview?.sheetsWebhookConfigured ? 'Webhook เชื่อมต่อแล้ว' : 'ยังไม่ตั้งค่า SHEETS_WEBHOOK_URL'}
-              </span>
+              <div className="row-gap">
+                <span className={`light-badge ${overview?.sheetsWebhookConfigured ? 'light-green' : 'light-yellow'}`}>
+                  <span className="light-dot" />
+                  {overview?.sheetsWebhookConfigured ? 'Webhook เชื่อมต่อแล้ว' : 'ยังไม่ตั้งค่า SHEETS_WEBHOOK_URL'}
+                </span>
+                <span className={`light-badge ${overview?.sheetsSecretConfigured ? 'light-green' : 'light-yellow'}`}>
+                  <span className="light-dot" />
+                  {overview?.sheetsSecretConfigured ? 'Secret Verified' : 'Secret Optional (แนะนำ)'}
+                </span>
+              </div>
             </div>
 
             <div className="row-gap" style={{ marginBottom: 18 }}>
@@ -811,12 +817,12 @@ export default function TeacherAdmin({ onQuestionChanged }) {
             </div>
 
             <div className="card-subtle">
-              <strong>วิธีตั้งค่า Google Sheets Webhook ภายใน 3 นาที (ดูไฟล์ <code>integrations/google-sheets/Code.gs</code>):</strong>
+              <strong>วิธีตั้งค่า Google Sheets Webhook ภายใน 3 นาที (ดูไฟล์ <code>integrations/google-sheets/SETUP_GUIDE.md</code>):</strong>
               <ol style={{ margin: '8px 0 0', paddingLeft: 20, fontSize: 14.5 }}>
-                <li>สร้าง Google Sheet เปล่า → เมนู <strong>Extensions → Apps Script</strong></li>
-                <li>คัดลอกโค้ดทั้งหมดจาก <code>integrations/google-sheets/Code.gs</code> ไปวางแล้วกด Save</li>
-                <li>รันฟังก์ชัน <code>setupWorkbook()</code> 1 ครั้ง เพื่อสร้าง 4 แท็บอัตโนมัติ (<code>Live_Drafts_1_2_3</code>, <code>CER_Scoring_Sheet</code>, <code>Peer_Critiques</code>, <code>QC_SPC_Log</code>) พร้อม Dropdown ระดับ 1–3 และสีไฟจราจร</li>
-                <li>กด <strong>Deploy → New deployment → Web app</strong> (Execute as: Me, Who has access: Anyone) แล้วนำ Web App URL ไปใส่ใน <code>backend/.env</code> ช่อง <code>SHEETS_WEBHOOK_URL</code></li>
+                <li>สร้าง Google Sheet เปล่า → เมนู <strong>Extensions → Apps Script</strong> แล้ววางโค้ดจาก <code>integrations/google-sheets/Code.gs</code></li>
+                <li>ตั้งค่า <strong>Project Settings → Script Properties</strong> เพิ่มคีย์ <code>SHEETS_WEBHOOK_SECRET</code> (สุ่มด้วย <code>openssl rand -hex 32</code>)</li>
+                <li>รัน <code>setupWorkbook()</code> 1 ครั้ง เพื่อสร้าง 4 แท็บ (<code>Live_Drafts_1_2_3</code>, <code>CER_Scoring_Sheet</code>, <code>Peer_Critiques</code>, <code>QC_SPC_Log</code>)</li>
+                <li>กด <strong>Deploy → New deployment → Web app</strong> (Execute as: Me, Access: Anyone) แล้วนำ URL + Secret ไปใส่ใน <code>backend/.env</code></li>
               </ol>
             </div>
           </div>

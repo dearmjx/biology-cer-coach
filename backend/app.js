@@ -33,6 +33,7 @@ import {
 import {
   backupSessionToSheets,
   isSheetsWebhookConfigured,
+  isSheetsSecretConfigured,
   pushRowsToSheets,
 } from './services/sheetsBackup.js';
 
@@ -344,6 +345,7 @@ export function createApp({
       activeQuestionId: active.question?.question_id || null,
       geminiMode: liveGemini ? 'live' : 'socratic-demo',
       sheetsWebhookConfigured: isSheetsWebhookConfigured(),
+      sheetsSecretConfigured: isSheetsSecretConfigured(),
     });
   });
 
@@ -1030,6 +1032,7 @@ export function createApp({
       totalRegisteredStudents: totalStudents,
       activeSessions: rows.length,
       sheetsWebhookConfigured: isSheetsWebhookConfigured(),
+      sheetsSecretConfigured: isSheetsSecretConfigured(),
       funnel,
       trafficLights,
       critiqueSources,

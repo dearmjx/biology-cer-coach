@@ -19,6 +19,16 @@ export default function StudentGate({ unit, question, onLogin, loading, error })
 
   return (
     <div className="card gate-card">
+      <div className="gate-hero-wrap">
+        <img
+          src="/assets/biology-ecosystem-banner.webp"
+          alt="ภาพประกอบระบบนิเวศป่าเขตร้อนและสายใยพลังงาน ชีววิทยา ม.4"
+          className="gate-hero-webp"
+          width="1200"
+          height="675"
+          decoding="async"
+        />
+      </div>
       <div className="scenario-kicker">{unit || 'ชีววิทยา ม.4 — กิจกรรมเขียนคำอธิบายเชิงวิทยาศาสตร์ (CER)'}</div>
       <h2 style={{ margin: '4px 0 8px', fontSize: 22 }}>เข้าสู่ระบบนักเรียน (PDPA นิรนาม)</h2>
       <p className="muted" style={{ marginTop: 0 }}>

@@ -651,8 +651,24 @@ button, input, textarea, select {
 }
 
 .gate-card {
-  max-width: 560px;
-  margin: 32px auto;
+  max-width: 580px;
+  margin: 24px auto;
+}
+
+.gate-hero-wrap {
+  margin: -24px -24px 18px;
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  overflow: hidden;
+  background: var(--surface-subtle);
+}
+
+.gate-hero-webp {
+  display: block;
+  width: 100%;
+  height: 180px;
+  object-fit: cover;
+  object-position: center 45%;
 }
 
 .muted {

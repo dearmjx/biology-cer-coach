@@ -18,6 +18,7 @@ import {
   computeSpcStats,
 } from '../services/qcEngine.js';
 import { createApp } from '../app.js';
+import { pushRowsToSheets } from '../services/sheetsBackup.js';
 
 function startTestServer(app) {
   return new Promise((resolve) => {
@@ -60,6 +61,43 @@ test('Timing-safe scrypt PIN hashing and HMAC session tokens', () => {
   const parsed = verifySessionToken(tok);
   assert.equal(parsed?.role, 'admin');
   assert.equal(verifySessionToken(`${tok}tampered`), null);
+});
+
+test('Google Sheets webhook sends SHEETS_WEBHOOK_SECRET and detects Unauthorized JSON response', async () => {
+  const prevUrl = process.env.SHEETS_WEBHOOK_URL;
+  const prevSecret = process.env.SHEETS_WEBHOOK_SECRET;
+  try {
+    process.env.SHEETS_WEBHOOK_URL = 'https://script.google.com/macros/s/TEST_DEPLOY_123/exec';
+    process.env.SHEETS_WEBHOOK_SECRET = '0123456789abcdef0123456789abcdef';
+
+    let capturedBody = null;
+    const okRes = await pushRowsToSheets([{ session_id: 'ses_test' }], {
+      fetchImpl: async (_url, opts) => {
+        capturedBody = JSON.parse(opts.body);
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, synced: 1 }) };
+      },
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.secretConfigured, true);
+    assert.equal(capturedBody.secret, '0123456789abcdef0123456789abcdef');
+    assert.equal(capturedBody.records.length, 1);
+
+    const rejectedRes = await pushRowsToSheets([{ session_id: 'ses_test' }], {
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: false, error: 'Unauthorized' }),
+      }),
+    });
+    assert.equal(rejectedRes.ok, false);
+    assert.equal(rejectedRes.error, 'Unauthorized');
+    assert.equal(rejectedRes.syncedCount, 0);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SHEETS_WEBHOOK_URL;
+    else process.env.SHEETS_WEBHOOK_URL = prevUrl;
+    if (prevSecret === undefined) delete process.env.SHEETS_WEBHOOK_SECRET;
+    else process.env.SHEETS_WEBHOOK_SECRET = prevSecret;
+  }
 });
 
 test('QC Engine: Levenshtein edit ratio, Thai 3-gram Jaccard clustering & SPC traffic lights', () => {
