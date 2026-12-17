@@ -1,29 +1,24 @@
+import { auth } from './firebase.js';
+
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
-let studentToken = sessionStorage.getItem('cer_student_token') || '';
-let adminToken = sessionStorage.getItem('cer_admin_token') || '';
-
-export function setStudentToken(token) {
-  studentToken = token || '';
-  if (token) sessionStorage.setItem('cer_student_token', token);
-  else sessionStorage.removeItem('cer_student_token');
+export async function getAuthHeader() {
+  const user = auth.currentUser;
+  if (!user) return {};
+  const token = await user.getIdToken();
+  return { Authorization: `Bearer ${token}` };
 }
 
-export function setAdminToken(token) {
-  adminToken = token || '';
-  if (token) sessionStorage.setItem('cer_admin_token', token);
-  else sessionStorage.removeItem('cer_admin_token');
-}
-
-export async function apiRequest(path, { method = 'GET', body, admin = false } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (studentToken && !admin) headers['x-student-token'] = studentToken;
-  if (adminToken && admin) headers.Authorization = `Bearer ${adminToken}`;
+export async function apiRequest(path, { method = 'GET', body } = {}) {
+  const authHeader = await getAuthHeader();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...authHeader,
+  };
 
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers,
-    credentials: 'include',
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 

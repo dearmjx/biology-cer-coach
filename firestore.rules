@@ -1,0 +1,104 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - /users/{uid}: uid (string, immutable, <=128), room (string, <=40), student_no (int, 1..60),
+//   student_code (string, <=20, ^[A-Z0-9-]+$), role (string, 'student'|'teacher', immutable for non-admins), updated_at (string, <=64)
+// - /questions/{questionId}: server-owned student-safe Biology CER prompts/scenarios (no rubric answers)
+// - /questionRubrics/{questionId}: server-only CER 3-level rubric answers and Socratic counter-argument hints
+// - /sessions/{sessionId}: server-owned 3-Draft CER session with ownerId == Firebase Auth UID, telemetry, and cer_scores
+// - /peerQueue/{sessionId}: server-only Rolling FIFO anonymous peer-critique queue
+//
+// Access Matrix:
+// - /users/{uid}: get = owner or admin; list = admin; create = owner (role == 'student' unless admin);
+//   update = owner (immutable uid, role) or admin (immutable uid); delete = admin
+// - /questions/{questionId}: get, list = authenticated users; create, update, delete = server only (false)
+// - /questionRubrics/{questionId}: all operations = server only (false)
+// - /sessions/{sessionId}: get, list = owner (resource.data.ownerId == request.auth.uid) or admin;
+//   create, update, delete = server only (false)
+// - /peerQueue/{sessionId}: all operations = server only (false)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated()
+        && request.auth.token.email == 'hatairat.mjinxin@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidUserProfile(data) {
+      return hasRequiredFields(['uid', 'room', 'student_no', 'student_code', 'role'])
+        && hasOnlyAllowedFields(['uid', 'room', 'student_no', 'student_code', 'role', 'updated_at'])
+        && data.uid is string
+        && data.uid.size() > 0
+        && data.uid.size() <= 128
+        && data.room is string
+        && data.room.size() > 0
+        && data.room.size() <= 40
+        && data.student_no is int
+        && data.student_no >= 1
+        && data.student_no <= 60
+        && data.student_code is string
+        && data.student_code.size() > 0
+        && data.student_code.size() <= 20
+        && data.student_code.matches('^[A-Z0-9-]+$')
+        && (data.role == 'student' || data.role == 'teacher')
+        && (!('updated_at' in data) || (data.updated_at is string && data.updated_at.size() <= 64));
+    }
+
+    match /users/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && isValidUserProfile(request.resource.data)
+        && (request.resource.data.role == 'student' || isAdmin());
+      allow update: if isValidUserProfile(request.resource.data)
+        && ((isOwner(uid) && areImmutableFieldsUnchanged(['uid', 'role']))
+          || (isAdmin() && areImmutableFieldsUnchanged(['uid'])));
+      allow delete: if isAdmin();
+    }
+
+    match /questions/{questionId} {
+      allow get, list: if isAuthenticated();
+      allow create, update, delete: if false;
+    }
+
+    match /questionRubrics/{questionId} {
+      allow read, write: if false;
+    }
+
+    match /sessions/{sessionId} {
+      allow get, list: if isAuthenticated()
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    match /peerQueue/{sessionId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

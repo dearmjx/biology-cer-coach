@@ -1,0 +1,110 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Pseudonymized Grade 10 student or teacher profile keyed by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "room": { "type": "string", "maxLength": 40 },
+        "student_no": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "student_code": { "type": "string", "maxLength": 20, "pattern": "^[A-Z0-9-]+$" },
+        "role": { "type": "string", "enum": ["student", "teacher"] },
+        "updated_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "room", "student_no", "student_code", "role"]
+    },
+    "QuestionItem": {
+      "title": "QuestionItem",
+      "description": "Student-safe Biology CER question loaded dynamically from research-config/questions.json (rubric answers stored separately)",
+      "type": "object",
+      "properties": {
+        "question_id": { "type": "string", "maxLength": 60 },
+        "cycle": { "type": "string", "enum": ["Cycle 1", "Cycle 2", "Cycle 3"] },
+        "sub_unit": { "type": "string", "maxLength": 120 },
+        "is_active": { "type": "boolean" },
+        "source_worksheet": { "type": "string", "maxLength": 200 },
+        "scenario": { "type": "string", "maxLength": 2000 },
+        "prompt_text": { "type": "string", "maxLength": 1000 },
+        "peer_quick_chips": { "type": "array", "items": { "type": "string", "maxLength": 300 } }
+      },
+      "required": ["question_id", "cycle", "sub_unit", "is_active", "scenario", "prompt_text", "peer_quick_chips"]
+    },
+    "QuestionRubric": {
+      "title": "QuestionRubric",
+      "description": "Server-only CER 3-Level rubric and Socratic counter-argument focus (never readable directly by student clients)",
+      "type": "object",
+      "properties": {
+        "question_id": { "type": "string", "maxLength": 60 },
+        "claim": { "type": "string", "maxLength": 1000 },
+        "evidence": { "type": "string", "maxLength": 1000 },
+        "reasoning": { "type": "string", "maxLength": 1000 },
+        "counter_argument_focus": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["question_id", "claim", "evidence", "reasoning", "counter_argument_focus"]
+    },
+    "CerSession": {
+      "title": "CerSession",
+      "description": "Student 3-Draft CER learning session (Draft 1 -> AI Socratic Coach -> Draft 2 -> Anonymous Peer Critique -> Draft 3 -> Paper Sync)",
+      "type": "object",
+      "properties": {
+        "session_id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "student_code": { "type": "string", "maxLength": 20 },
+        "room": { "type": "string", "maxLength": 40 },
+        "student_no": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "question_id": { "type": "string", "maxLength": 60 },
+        "draft_1": { "type": "string", "maxLength": 1500 },
+        "draft_1_locked_at": { "type": "string", "maxLength": 64 },
+        "draft_2": { "type": "string", "maxLength": 1500 },
+        "draft2_action": { "type": "string", "enum": ["pending", "revised", "kept_as_is"] },
+        "ai_turns": { "type": "integer", "minimum": 0, "maximum": 2 },
+        "critique_source": { "type": "string", "enum": ["pending", "peer_human", "ai_peer_sim"] },
+        "final_draft": { "type": "string", "maxLength": 2000 },
+        "current_step": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "paper_synced": { "type": "boolean" },
+        "completed_at": { "type": "string", "maxLength": 64 },
+        "updated_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["session_id", "ownerId", "student_code", "room", "question_id", "current_step"]
+    },
+    "PeerQueueEntry": {
+      "title": "PeerQueueEntry",
+      "description": "Server-only Rolling FIFO anonymous peer-critique queue entry",
+      "type": "object",
+      "properties": {
+        "session_id": { "type": "string", "maxLength": 128 },
+        "author_uid": { "type": "string", "maxLength": 128 },
+        "question_id": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["waiting", "locked", "completed"] },
+        "reviewer_uid": { "type": "string", "maxLength": 128 },
+        "locked_at": { "type": "integer" },
+        "enqueued_at": { "type": "integer" },
+        "review_count": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["session_id", "author_uid", "question_id", "status", "enqueued_at", "review_count"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": "UserProfile",
+      "description": "User classroom profile (owner read/write; role cannot be self-escalated)"
+    },
+    "/questions/{questionId}": {
+      "schema": "QuestionItem",
+      "description": "Public student-safe Biology CER prompts and scenarios (server-owned writes)"
+    },
+    "/questionRubrics/{questionId}": {
+      "schema": "QuestionRubric",
+      "description": "Server-only CER rubric answers and Socratic hints (blocked from direct client access)"
+    },
+    "/sessions/{sessionId}": {
+      "schema": "CerSession",
+      "description": "Per-student 3-Draft CER session records (owner read, server-verified writes)"
+    },
+    "/peerQueue/{sessionId}": {
+      "schema": "PeerQueueEntry",
+      "description": "Server-only deadlock-free FIFO anonymous peer review queue"
+    }
+  }
+}

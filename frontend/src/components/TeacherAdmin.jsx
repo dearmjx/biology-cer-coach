@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { API_BASE, apiRequest, setAdminToken } from '../api.js';
+import { API_BASE, apiRequest, getAuthHeader } from '../api.js';
+import { getStandaloneUrl } from '../firebase.js';
 
 const LIGHT_LABELS = {
   green: 'ปกติ (Green)',
@@ -13,10 +14,14 @@ const STAGE_LABELS = {
   draft_3: 'Draft 3 (หลังเพื่อน)',
 };
 
-export default function TeacherAdmin({ onQuestionChanged }) {
-  const [authed, setAuthed] = useState(false);
-  const [pin, setPin] = useState('');
-  const [authError, setAuthError] = useState('');
+export default function TeacherAdmin({
+  firebaseUser,
+  isTeacher,
+  onSignInGoogle,
+  onSignOutGoogle,
+  popupBlocked,
+  onQuestionChanged,
+}) {
   const [tab, setTab] = useState('monitor'); // 'monitor' | 'diff' | 'duplicates' | 'questions' | 'sheets'
   const [roomFilter, setRoomFilter] = useState('ALL');
   const [selectedQuestionId, setSelectedQuestionId] = useState('');
@@ -27,7 +32,6 @@ export default function TeacherAdmin({ onQuestionChanged }) {
   const [notice, setNotice] = useState('');
   const [jsonInput, setJsonInput] = useState('');
 
-  // Local rubric scorer state
   const [scoreStage, setScoreStage] = useState('draft_3');
   const [claimLvl, setClaimLvl] = useState(3);
   const [evidenceLvl, setEvidenceLvl] = useState(2);
@@ -35,6 +39,7 @@ export default function TeacherAdmin({ onQuestionChanged }) {
   const [overallLvl, setOverallLvl] = useState(2);
 
   const loadOverview = useCallback(async () => {
+    if (!firebaseUser || !isTeacher) return;
     try {
       const qsParams = new URLSearchParams();
       if (roomFilter !== 'ALL') qsParams.set('room', roomFilter);
@@ -42,8 +47,8 @@ export default function TeacherAdmin({ onQuestionChanged }) {
       const qStr = qsParams.toString() ? `?${qsParams.toString()}` : '';
 
       const [ov, qs] = await Promise.all([
-        apiRequest(`/api/admin/overview${qStr}`, { admin: true }),
-        apiRequest('/api/admin/questions', { admin: true }),
+        apiRequest(`/api/admin/overview${qStr}`),
+        apiRequest('/api/admin/questions'),
       ]);
       setOverview(ov);
       setQuestions(qs.questions || []);
@@ -52,25 +57,16 @@ export default function TeacherAdmin({ onQuestionChanged }) {
         setSelectedSessionId(ov.students[0].session_id);
       }
     } catch (err) {
-      if (err.status === 401) {
-        setAuthed(false);
-        setAdminToken('');
-      }
+      setNotice(err.message);
     }
-  }, [roomFilter, selectedQuestionId, selectedSessionId]);
+  }, [firebaseUser, isTeacher, roomFilter, selectedQuestionId, selectedSessionId]);
 
   useEffect(() => {
-    apiRequest('/api/admin/me', { admin: true })
-      .then((res) => setAuthed(Boolean(res.authenticated)))
-      .catch(() => setAuthed(false));
-  }, []);
-
-  useEffect(() => {
-    if (!authed) return undefined;
+    if (!firebaseUser || !isTeacher) return undefined;
     loadOverview();
-    const timer = setInterval(loadOverview, 10000);
+    const timer = setInterval(loadOverview, 12000);
     return () => clearInterval(timer);
-  }, [authed, loadOverview]);
+  }, [firebaseUser, isTeacher, loadOverview]);
 
   const inspectedStudent = overview?.students?.find((s) => s.session_id === selectedSessionId) || overview?.students?.[0] || null;
 
@@ -90,37 +86,11 @@ export default function TeacherAdmin({ onQuestionChanged }) {
     }
   }, [inspectedStudent, scoreStage]);
 
-  async function handleLogin(e) {
-    e.preventDefault();
-    setAuthError('');
-    setBusy(true);
-    try {
-      const res = await apiRequest('/api/admin/login', {
-        method: 'POST',
-        body: { pin },
-      });
-      if (res.token) setAdminToken(res.token);
-      setAuthed(true);
-      setPin('');
-    } catch (err) {
-      setAuthError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleLogout() {
-    await apiRequest('/api/admin/logout', { method: 'POST', admin: true }).catch(() => {});
-    setAdminToken('');
-    setAuthed(false);
-    setOverview(null);
-  }
-
   async function handleSeedDemo() {
     setBusy(true);
     setNotice('');
     try {
-      const res = await apiRequest('/api/admin/demo/seed', { method: 'POST', admin: true });
+      const res = await apiRequest('/api/admin/demo/seed', { method: 'POST' });
       setNotice(`จำลองข้อมูลตัวอย่างครบทั้ง 3 PAOR Cycles (${res.seeded} ชุดงาน พร้อม Draft 1→2→3, คะแนน CER และคู่ซ้ำ DUP-01) เรียบร้อยแล้ว`);
       await loadOverview();
     } catch (err) {
@@ -138,10 +108,8 @@ export default function TeacherAdmin({ onQuestionChanged }) {
     try {
       await apiRequest('/api/admin/scores', {
         method: 'POST',
-        admin: true,
         body: {
           sessionId: inspectedStudent.session_id,
-          raterId: 'rater_1',
           draftStage: scoreStage,
           claimLevel: claimLvl,
           evidenceLevel: evidenceLvl,
@@ -165,10 +133,9 @@ export default function TeacherAdmin({ onQuestionChanged }) {
       await apiRequest('/api/admin/questions/activate', {
         method: 'POST',
         body: { questionId },
-        admin: true,
       });
       setSelectedQuestionId(questionId);
-      setNotice(`สลับโจทย์ที่เปิดใช้งานเป็น ${questionId} แล้ว (Hot-Reload)`);
+      setNotice(`สลับโจทย์ที่เปิดใช้งานเป็น ${questionId} แล้ว`);
       await loadOverview();
       onQuestionChanged?.();
     } catch (err) {
@@ -187,9 +154,8 @@ export default function TeacherAdmin({ onQuestionChanged }) {
       await apiRequest('/api/admin/questions/upsert', {
         method: 'POST',
         body: { question: parsed },
-        admin: true,
       });
-      setNotice(`บันทึกและ Hot-Reload โจทย์ ${parsed.question_id} เรียบร้อยแล้ว`);
+      setNotice(`บันทึกโจทย์ ${parsed.question_id} เรียบร้อยแล้ว`);
       setJsonInput('');
       await loadOverview();
       onQuestionChanged?.();
@@ -206,7 +172,6 @@ export default function TeacherAdmin({ onQuestionChanged }) {
     try {
       const res = await apiRequest('/api/admin/sheets/sync', {
         method: 'POST',
-        admin: true,
         body: { questionId: selectedQuestionId },
       });
       if (!res.configured) {
@@ -226,11 +191,8 @@ export default function TeacherAdmin({ onQuestionChanged }) {
 
   async function handleCopyTsvForSheets() {
     const q = selectedQuestionId ? `?questionId=${encodeURIComponent(selectedQuestionId)}` : '';
-    const token = sessionStorage.getItem('cer_admin_token') || '';
-    const res = await fetch(`${API_BASE}/api/admin/export/tsv${q}`, {
-      credentials: 'include',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    const authHeader = await getAuthHeader();
+    const res = await fetch(`${API_BASE}/api/admin/export/tsv${q}`, { headers: authHeader });
     const tsv = await res.text();
     try {
       await navigator.clipboard.writeText(tsv);
@@ -242,11 +204,8 @@ export default function TeacherAdmin({ onQuestionChanged }) {
 
   async function handleDownloadCsv() {
     const q = selectedQuestionId ? `?questionId=${encodeURIComponent(selectedQuestionId)}` : '';
-    const token = sessionStorage.getItem('cer_admin_token') || '';
-    const res = await fetch(`${API_BASE}/api/admin/export/csv${q}`, {
-      credentials: 'include',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    const authHeader = await getAuthHeader();
+    const res = await fetch(`${API_BASE}/api/admin/export/csv${q}`, { headers: authHeader });
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -256,38 +215,51 @@ export default function TeacherAdmin({ onQuestionChanged }) {
     URL.revokeObjectURL(url);
   }
 
-  if (!authed) {
+  if (!firebaseUser) {
+    const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
     return (
       <div className="card gate-card">
-        <div className="scenario-kicker">Teacher iPad Overview & Professor Research Showcase</div>
-        <h2 style={{ margin: '4px 0 8px', fontSize: 22 }}>เข้าสู่ระบบครูผู้สอน / อาจารย์ที่ปรึกษา</h2>
+        <div className="scenario-kicker">Teacher iPad Overview & Research Console</div>
+        <h2 style={{ margin: '4px 0 8px', fontSize: 22 }}>สำหรับครูผู้สอนและอาจารย์ที่ปรึกษา</h2>
         <p className="muted" style={{ marginTop: 0 }}>
-          ปกป้องด้วย scrypt PIN + Brute-Force Lockout (5 ครั้ง/15 นาที) สำหรับติดตาม Draft 1→2→3, ให้คะแนน CER 3 ระดับ, ดู SPC Traffic Light และซิงก์ Google Sheets
+          ลงชื่อเข้าใช้ด้วยบัญชี Google ของครูผู้สอนเพื่อติดตามความก้าวหน้า Draft 1→2→3, ให้คะแนน CER 3 ระดับ, ดูไฟจราจร QC และส่งออกตารางวิจัย
         </p>
+        {(popupBlocked || isEmbedded) && (
+          <div className="banner banner-warn">
+            <span>เปิดในแท็บเบราว์เซอร์ใหม่หากป๊อปอัปลงชื่อเข้าใช้ถูกบล็อก</span>
+            <a
+              href={getStandaloneUrl()}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-secondary btn-sm"
+              style={{ textDecoration: 'none' }}
+            >
+              Open in Browser to Sign In
+            </a>
+          </div>
+        )}
+        <button
+          id="btn-admin-google-login"
+          type="button"
+          className="btn btn-primary"
+          style={{ width: '100%' }}
+          onClick={onSignInGoogle}
+        >
+          Sign in with Google (บัญชีครูผู้สอน)
+        </button>
+      </div>
+    );
+  }
 
-        {authError && <div className="banner banner-err">{authError}</div>}
-
-        <form onSubmit={handleLogin}>
-          <label className="field-label" htmlFor="admin-pin-input">รหัส Admin PIN</label>
-          <input
-            id="admin-pin-input"
-            type="password"
-            className="input mono"
-            placeholder="กรอกรหัส PIN (โหมด Dev ตั้งต้น: 2569)"
-            value={pin}
-            onChange={(e) => setPin(e.target.value)}
-            autoComplete="current-password"
-          />
-          <button
-            id="btn-admin-login"
-            type="submit"
-            className="btn btn-primary"
-            style={{ width: '100%', marginTop: 14 }}
-            disabled={busy || pin.length < 4}
-          >
-            {busy ? 'กำลังตรวจสอบ PIN...' : 'เข้าสู่แดชบอร์ดครู & อาจารย์ที่ปรึกษา'}
-          </button>
-        </form>
+  if (!isTeacher) {
+    return (
+      <div className="card gate-card">
+        <div className="banner banner-warn">
+          บัญชี <strong>{firebaseUser.email}</strong> เป็นบัญชีนักเรียน ไม่มีสิทธิ์เข้าถึงหน้าควบคุมของครูผู้สอน
+        </div>
+        <button type="button" className="btn btn-secondary" onClick={onSignOutGoogle}>
+          เปลี่ยนบัญชี Google
+        </button>
       </div>
     );
   }
@@ -300,7 +272,7 @@ export default function TeacherAdmin({ onQuestionChanged }) {
       <div className="card">
         <div className="row-between">
           <div>
-            <div className="scenario-kicker">Teacher iPad Overview · 3-Draft CER Research & Google Sheets Backend</div>
+            <div className="scenario-kicker">Teacher iPad Overview · 3-Draft CER Research Console</div>
             <h2 style={{ margin: '2px 0 0', fontSize: 20 }}>
               กำลังดูข้อมูลโจทย์: <span className="mono">{overview?.questionId || '...'}</span>
             </h2>
@@ -336,15 +308,14 @@ export default function TeacherAdmin({ onQuestionChanged }) {
             <button id="btn-export-csv" type="button" className="btn btn-primary btn-sm" onClick={handleDownloadCsv}>
               Export CSV (3-Draft)
             </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={handleLogout}>
-              ออก
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onSignOutGoogle}>
+              ออกจากระบบ
             </button>
           </div>
         </div>
         {notice && <div className="banner banner-info" style={{ marginTop: 14, marginBottom: 0 }}>{notice}</div>}
       </div>
 
-      {/* KPI Strip — Isolated AI vs Peer Effects + Traffic Light */}
       {overview && (
         <div className="kpi-grid">
           <div className="kpi-card">
@@ -388,7 +359,6 @@ export default function TeacherAdmin({ onQuestionChanged }) {
         </div>
       )}
 
-      {/* Admin Tabs */}
       <div className="card">
         <div className="tabs">
           <button type="button" className={`tab ${tab === 'monitor' ? 'active' : ''}`} onClick={() => setTab('monitor')}>
@@ -408,12 +378,11 @@ export default function TeacherAdmin({ onQuestionChanged }) {
           </button>
         </div>
 
-        {/* TAB 1: Live Classroom Monitor */}
         {tab === 'monitor' && (
           <div>
             {(!overview || overview.students.length === 0) ? (
               <div className="card-subtle">
-                ยังไม่มีข้อมูลนักเรียนสำหรับโจทย์นี้ กดปุ่ม <strong>"จำลองข้อมูล 3 Cycles (Demo)"</strong> ด้านบนเพื่อดูตาราง SPC, Draft 1→2→3 Diff และ 3×3 Transition Matrix สำหรับนำเสนออาจารย์ที่ปรึกษาได้ทันที
+                ยังไม่มีข้อมูลนักเรียนสำหรับโจทย์นี้ กดปุ่ม <strong>"จำลองข้อมูล 3 Cycles (Demo)"</strong> ด้านบนเพื่อดูตาราง SPC, Draft 1→2→3 Diff และ 3×3 Transition Matrix ได้ทันที
               </div>
             ) : (
               <div className="table-wrap">
@@ -487,10 +456,8 @@ export default function TeacherAdmin({ onQuestionChanged }) {
           </div>
         )}
 
-        {/* TAB 2: Professor Showcase — Draft 1->2->3 Diff Inspector + CER 3-Level Scorer + 3x3 Transition Matrix + 3 PAOR Cycles */}
         {tab === 'diff' && (
           <div>
-            {/* Longitudinal 3-PAOR-Cycle & 3x3 Transition Matrix Summary */}
             <div className="split" style={{ marginBottom: 20 }}>
               <div className="card-subtle">
                 <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>3×3 CER Transition Matrix (Draft 1 → Draft 3)</h3>
@@ -566,7 +533,6 @@ export default function TeacherAdmin({ onQuestionChanged }) {
               </div>
             </div>
 
-            {/* Per-Student Draft 1 -> Draft 2 -> Draft 3 Inspector & Rubric Scorer */}
             {!inspectedStudent ? (
               <div className="card-subtle">ยังไม่มีนักเรียนให้ตรวจสอบ กรุณากด "จำลองข้อมูล 3 Cycles (Demo)" ก่อน</div>
             ) : (
@@ -599,14 +565,11 @@ export default function TeacherAdmin({ onQuestionChanged }) {
                   </div>
                 </div>
 
-                {/* 3-Column Draft 1 -> Draft 2 -> Draft 3 Timeline */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14, marginBottom: 16 }}>
                   <div className="card-subtle">
                     <div className="row-between" style={{ marginBottom: 6 }}>
                       <strong>Draft 1 (ก่อน AI)</strong>
-                      <span className="flag-tag">
-                        CER L{inspectedStudent.cer_scores?.draft_1?.overall_level || '?'}
-                      </span>
+                      <span className="flag-tag">CER L{inspectedStudent.cer_scores?.draft_1?.overall_level || '?'}</span>
                     </div>
                     <div style={{ fontSize: 14, whiteSpace: 'pre-wrap' }}>{inspectedStudent.draft_1 || '-'}</div>
                   </div>
@@ -630,7 +593,6 @@ export default function TeacherAdmin({ onQuestionChanged }) {
                   </div>
                 </div>
 
-                {/* Interactive CER 3-Level Rubric Scorer */}
                 <form onSubmit={handleSaveScore} className="card-subtle">
                   <div className="row-between" style={{ marginBottom: 10 }}>
                     <strong>ให้คะแนน CER 3-Level Rubric ({inspectedStudent.student_code})</strong>
@@ -665,7 +627,7 @@ export default function TeacherAdmin({ onQuestionChanged }) {
                     ))}
                   </div>
                   <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-                    บันทึกคะแนน {STAGE_LABELS[scoreStage]} ลง SQLite
+                    บันทึกคะแนน {STAGE_LABELS[scoreStage]}
                   </button>
                 </form>
               </div>
@@ -673,7 +635,6 @@ export default function TeacherAdmin({ onQuestionChanged }) {
           </div>
         )}
 
-        {/* TAB 3: Duplicate Clusters */}
         {tab === 'duplicates' && (
           <div>
             {clusterEntries.length === 0 ? (
@@ -708,11 +669,10 @@ export default function TeacherAdmin({ onQuestionChanged }) {
           </div>
         )}
 
-        {/* TAB 4: Zero-Hardcode Question Bank */}
         {tab === 'questions' && (
           <div>
             <p className="muted" style={{ marginTop: 0 }}>
-              คลังโจทย์ Zero-Hardcode ครบทั้ง 3 วงจร PAOR (สลับ Active ได้ทันที หรือนำเข้าจากใบงาน `.docx` ผ่าน <code>factory/ingest_worksheet.py</code>)
+              คลังโจทย์ครบทั้ง 3 วงจร PAOR สลับเปิดใช้งานได้ทันที หรือนำเข้าจากใบงาน `.docx`
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 20 }}>
               {questions.map((q) => (
@@ -761,69 +721,43 @@ export default function TeacherAdmin({ onQuestionChanged }) {
                 style={{ marginTop: 10 }}
                 disabled={busy || !jsonInput.trim()}
               >
-                ตรวจสอบ Schema และ Hot-Reload โจทย์
+                ตรวจสอบ Schema และบันทึกโจทย์
               </button>
             </form>
           </div>
         )}
 
-        {/* TAB 5: Google Sheets Easy Backend Review */}
         {tab === 'sheets' && (
           <div>
             <div className="row-between" style={{ marginBottom: 14 }}>
               <div>
-                <h3 style={{ margin: '0 0 4px', fontSize: 17 }}>Google Sheets — Easy Backend Review สำหรับอาจารย์และผู้ร่วมวิจัย</h3>
+                <h3 style={{ margin: '0 0 4px', fontSize: 17 }}>Google Sheets — Easy Review สำหรับอาจารย์และผู้ร่วมวิจัย</h3>
                 <p className="muted" style={{ margin: 0 }}>
-                  ซิงก์ข้อมูล Draft 1 → Draft 2 → Draft 3, คะแนน CER, คำวิจารณ์เพื่อน และ QC Flags แบบ PDPA นิรนามขึ้น Google Sheets อัตโนมัติ 4 แท็บ (ไม่ส่งชื่อจริงนักเรียน)
+                  ซิงก์ข้อมูล Draft 1 → Draft 2 → Draft 3, คะแนน CER, คำวิจารณ์เพื่อน และ QC Flags แบบ PDPA นิรนามขึ้น Google Sheets อัตโนมัติ 4 แท็บ
                 </p>
               </div>
               <div className="row-gap">
                 <span className={`light-badge ${overview?.sheetsWebhookConfigured ? 'light-green' : 'light-yellow'}`}>
                   <span className="light-dot" />
-                  {overview?.sheetsWebhookConfigured ? 'Webhook เชื่อมต่อแล้ว' : 'ยังไม่ตั้งค่า SHEETS_WEBHOOK_URL'}
+                  {overview?.sheetsWebhookConfigured ? 'Webhook เชื่อมต่อแล้ว' : 'ยังไม่ตั้งค่า Webhook'}
                 </span>
                 <span className={`light-badge ${overview?.sheetsSecretConfigured ? 'light-green' : 'light-yellow'}`}>
                   <span className="light-dot" />
-                  {overview?.sheetsSecretConfigured ? 'Secret Verified' : 'Secret Optional (แนะนำ)'}
+                  {overview?.sheetsSecretConfigured ? 'Secret Verified' : 'Secret Optional'}
                 </span>
               </div>
             </div>
 
             <div className="row-gap" style={{ marginBottom: 18 }}>
-              <button
-                id="btn-push-sheets"
-                type="button"
-                className="btn btn-primary"
-                disabled={busy}
-                onClick={handlePushGoogleSheets}
-              >
+              <button id="btn-push-sheets" type="button" className="btn btn-primary" disabled={busy} onClick={handlePushGoogleSheets}>
                 Push ข้อมูลทั้งหมดขึ้น Google Sheets
               </button>
-              <button
-                id="btn-copy-tsv"
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleCopyTsvForSheets}
-              >
+              <button id="btn-copy-tsv" type="button" className="btn btn-secondary" onClick={handleCopyTsvForSheets}>
                 Copy ตาราง (TSV) วางลง Google Sheets ทันที
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleDownloadCsv}
-              >
+              <button type="button" className="btn btn-secondary" onClick={handleDownloadCsv}>
                 Download CSV (UTF-8 BOM)
               </button>
-            </div>
-
-            <div className="card-subtle">
-              <strong>วิธีตั้งค่า Google Sheets Webhook ภายใน 3 นาที (ดูไฟล์ <code>integrations/google-sheets/SETUP_GUIDE.md</code>):</strong>
-              <ol style={{ margin: '8px 0 0', paddingLeft: 20, fontSize: 14.5 }}>
-                <li>สร้าง Google Sheet เปล่า → เมนู <strong>Extensions → Apps Script</strong> แล้ววางโค้ดจาก <code>integrations/google-sheets/Code.gs</code></li>
-                <li>ตั้งค่า <strong>Project Settings → Script Properties</strong> เพิ่มคีย์ <code>SHEETS_WEBHOOK_SECRET</code> (สุ่มด้วย <code>openssl rand -hex 32</code>)</li>
-                <li>รัน <code>setupWorkbook()</code> 1 ครั้ง เพื่อสร้าง 4 แท็บ (<code>Live_Drafts_1_2_3</code>, <code>CER_Scoring_Sheet</code>, <code>Peer_Critiques</code>, <code>QC_SPC_Log</code>)</li>
-                <li>กด <strong>Deploy → New deployment → Web app</strong> (Execute as: Me, Access: Anyone) แล้วนำ URL + Secret ไปใส่ใน <code>backend/.env</code></li>
-              </ol>
             </div>
           </div>
         )}

@@ -1,10 +1,12 @@
 {
   "name": "biology-cer-coach",
-  "version": "2.0.0",
+  "version": "2.5.0",
   "private": true,
+  "type": "module",
   "description": "AI Socratic Writing Coach & Anonymous Peer-Critique Web App for Grade 10 Biology CAR (CER Framework)",
   "scripts": {
-    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "start": "node server.js",
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install",
     "dev": "npx concurrently -n API,WEB -c teal,blue \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
     "dev:backend": "npm --prefix backend run dev",
     "dev:frontend": "npm --prefix frontend run dev",
@@ -16,5 +18,14 @@
     "factory:ingest": "python3 factory/ingest_worksheet.py",
     "mcp:run": "python3 mcp-research-analyzer/server.py",
     "zip": "zip -r ../biology-cer-coach.zip . -x '*/node_modules/*' '*/.env' '*.sqlite*'"
+  },
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.0",
+    "express-rate-limit": "^7.4.0",
+    "firebase-admin": "^13.0.0",
+    "helmet": "^8.0.0"
   }
 }

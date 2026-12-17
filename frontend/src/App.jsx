@@ -1,5 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { apiRequest, setStudentToken } from './api.js';
+import { onAuthStateChanged } from 'firebase/auth';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import {
+  auth,
+  db,
+  OperationType,
+  handleFirestoreError,
+  signInWithGooglePopup,
+  signOutGoogle,
+} from './firebase.js';
+import { apiRequest } from './api.js';
 import StudentGate from './components/StudentGate.jsx';
 import Step1Coach from './components/Step1Coach.jsx';
 import Step2PeerCritique from './components/Step2PeerCritique.jsx';
@@ -18,10 +28,14 @@ export default function App() {
   const [mode, setMode] = useState(() => (window.location.hash === '#admin' ? 'admin' : 'student'));
   const [unit, setUnit] = useState('');
   const [question, setQuestion] = useState(null);
+  const [firebaseUser, setFirebaseUser] = useState(null);
+  const [isTeacher, setIsTeacher] = useState(false);
   const [student, setStudent] = useState(null);
   const [session, setSession] = useState(null);
+  const [workspaceReady, setWorkspaceReady] = useState(false);
   const [activeStep, setActiveStep] = useState(1);
   const [scenarioOpen, setScenarioOpen] = useState(true);
+  const [popupBlocked, setPopupBlocked] = useState(false);
 
   const [draft1, setDraft1] = useState('');
   const [draft2, setDraft2] = useState('');
@@ -40,28 +54,80 @@ export default function App() {
       setUnit(data.unit || '');
       setQuestion(data.question || null);
     } catch {
-      // Backend might still be booting
+      // ignore transient startup
     }
   }, []);
 
   useEffect(() => {
     loadActiveQuestion();
-    apiRequest('/api/sessions/me')
-      .then((data) => {
-        if (!data.authenticated || !data.student) return;
-        setStudent(data.student);
-        setSession(data.session);
-        setQuestion(data.question);
-        setUnit(data.unit || '');
-        setDraft1(data.session.draft_1 || '');
-        setDraft2(data.session.draft_2 || data.session.draft_1 || '');
-        setActiveStep(data.session.current_step || 1);
-      })
-      .catch(() => {});
   }, [loadActiveQuestion]);
 
+  // Track Firebase Auth state & attach scoped Firestore listener ONLY when authenticated
+  useEffect(() => {
+    let unsubSessions = null;
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      if (unsubSessions) {
+        unsubSessions();
+        unsubSessions = null;
+      }
+      setFirebaseUser(user);
+      if (!user) {
+        setIsTeacher(false);
+        setStudent(null);
+        setSession(null);
+        setWorkspaceReady(false);
+        return;
+      }
+
+      try {
+        const me = await apiRequest('/api/sessions/me');
+        if (me.authenticated) {
+          setIsTeacher(Boolean(me.isTeacher));
+          setStudent(me.student);
+          setQuestion(me.question || question);
+          setUnit(me.unit || unit);
+          if (me.session) {
+            setSession(me.session);
+            setDraft1(me.session.draft_1 || '');
+            setDraft2(me.session.draft_2 || me.session.draft_1 || '');
+            setActiveStep(me.session.current_step || 1);
+          }
+        }
+      } catch (err) {
+        setError(err.message);
+      }
+
+      // Live client Firestore subscription scoped strictly to ownerId == user.uid
+      const q = query(collection(db, 'sessions'), where('ownerId', '==', user.uid));
+      unsubSessions = onSnapshot(
+        q,
+        (snap) => {
+          const activeQId = question?.question_id;
+          const matching = snap.docs
+            .map((d) => d.data())
+            .find((s) => !activeQId || s.question_id === activeQId);
+          if (matching) {
+            setSession(matching);
+          }
+        },
+        (err) => {
+          try {
+            handleFirestoreError(err, OperationType.LIST, 'sessions');
+          } catch {
+            // Logged in structured FirestoreErrorInfo JSON format
+          }
+        },
+      );
+    });
+
+    return () => {
+      if (unsubSessions) unsubSessions();
+      unsubAuth();
+    };
+  }, [question?.question_id]);
+
   const flushTelemetry = useCallback(() => {
-    if (!student) return;
+    if (!firebaseUser || !workspaceReady) return;
     apiRequest('/api/telemetry/beacon', {
       method: 'POST',
       body: {
@@ -70,10 +136,10 @@ export default function App() {
         totalBlurSec: Number(totalBlurSecRef.current.toFixed(1)),
       },
     }).catch(() => {});
-  }, [student]);
+  }, [firebaseUser, workspaceReady]);
 
   useEffect(() => {
-    if (!student) return undefined;
+    if (!firebaseUser || !workspaceReady) return undefined;
     const onVis = () => {
       if (document.hidden) {
         tabBlurCountRef.current += 1;
@@ -86,17 +152,14 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
-  }, [student, flushTelemetry]);
+  }, [firebaseUser, workspaceReady, flushTelemetry]);
 
   const draft1Locked = Boolean(session?.draft_1_locked_at || (session?.ai_turns || 0) >= 1);
 
-  // Autosave Draft 1 (before lock) or Draft 2 (after lock)
+  // Debounced autosave to Firestore via backend
   useEffect(() => {
-    if (!student || !question || activeStep !== 1) return undefined;
+    if (!firebaseUser || !workspaceReady || activeStep !== 1) return undefined;
     const working = draft1Locked ? draft2 : draft1;
-    const lsKey = `cer_${draft1Locked ? 'd2' : 'd1'}_${student.student_code}_${question.question_id}`;
-    localStorage.setItem(lsKey, working);
-
     const t = setTimeout(() => {
       if (working.trim().length > 0) {
         apiRequest('/api/sessions/draft', {
@@ -104,29 +167,48 @@ export default function App() {
           body: { draft: working },
         }).catch(() => {});
       }
-    }, 1500);
+    }, 1800);
     return () => clearTimeout(t);
-  }, [draft1, draft2, draft1Locked, student, question, activeStep]);
+  }, [draft1, draft2, draft1Locked, firebaseUser, workspaceReady, activeStep]);
 
-  async function handleStudentLogin({ room, studentNo }) {
+  async function ensureGoogleSignIn() {
+    setPopupBlocked(false);
+    if (auth.currentUser) return auth.currentUser;
+    try {
+      return await signInWithGooglePopup();
+    } catch (err) {
+      const code = err?.code || '';
+      if (
+        code === 'auth/popup-blocked'
+        || code === 'auth/popup-closed-by-user'
+        || code === 'auth/cancelled-popup-request'
+        || code === 'auth/unauthorized-domain'
+      ) {
+        setPopupBlocked(true);
+      }
+      throw err;
+    }
+  }
+
+  async function handleEnterWorkspace({ room, studentNo }) {
     setBusy(true);
     setError('');
     try {
-      const data = await apiRequest('/api/students/login', {
+      const user = await ensureGoogleSignIn();
+      if (!user) return;
+      const data = await apiRequest('/api/students/profile', {
         method: 'POST',
         body: { room, studentNo },
       });
-      if (data.token) setStudentToken(data.token);
       setStudent(data.student);
+      setIsTeacher(Boolean(data.isTeacher));
       setSession(data.session);
       setQuestion(data.question);
       setUnit(data.unit || '');
-
-      const lsD1 = localStorage.getItem(`cer_d1_${data.student.student_code}_${data.question.question_id}`) || '';
-      const loadedD1 = data.session.draft_1 || lsD1;
-      setDraft1(loadedD1);
-      setDraft2(data.session.draft_2 || loadedD1);
+      setDraft1(data.session.draft_1 || '');
+      setDraft2(data.session.draft_2 || data.session.draft_1 || '');
       setActiveStep(data.session.current_step || 1);
+      setWorkspaceReady(true);
       step1StartedAtRef.current = Date.now();
     } catch (err) {
       setError(err.message);
@@ -135,11 +217,20 @@ export default function App() {
     }
   }
 
-  async function handleStudentLogout() {
-    await apiRequest('/api/students/logout', { method: 'POST' }).catch(() => {});
-    setStudentToken('');
+  async function handleGoogleAdminSignIn() {
+    setError('');
+    try {
+      await ensureGoogleSignIn();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleSignOut() {
+    await signOutGoogle();
     setStudent(null);
     setSession(null);
+    setWorkspaceReady(false);
     setDraft1('');
     setDraft2('');
     setActiveStep(1);
@@ -157,12 +248,6 @@ export default function App() {
         setSession(res.session);
         setDraft1(res.session.draft_1 || draft1);
         setDraft2(res.session.draft_2 || submittedText);
-      } else {
-        setSession((prev) => ({
-          ...prev,
-          ai_turns: res.turnNumber,
-          ai_chat_log: res.chatLog || prev?.ai_chat_log || [],
-        }));
       }
     } catch (err) {
       setError(err.message);
@@ -258,21 +343,26 @@ export default function App() {
             <div className="brand-mark">CER</div>
             <div>
               <h1 className="brand-title">Biology CER Coach</h1>
-              <div className="brand-sub">{unit || 'ชีววิทยา ม.4 — AI Socratic Coach & Peer Critique (3-Draft Pipeline)'}</div>
+              <div className="brand-sub">{unit || 'ชีววิทยา ม.4 — โค้ชการเขียนเชิงวิทยาศาสตร์และวิจารณ์งานเพื่อน'}</div>
             </div>
           </div>
 
           <div className="topbar-actions">
-            {mode === 'student' && student && (
+            {mode === 'student' && student && workspaceReady && (
               <>
                 <span className="student-pill">
                   <span>{student.room}</span>
                   <span className="mono">{student.student_code}</span>
                 </span>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={handleStudentLogout}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setWorkspaceReady(false)}>
                   เปลี่ยนเลขที่
                 </button>
               </>
+            )}
+            {firebaseUser && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={handleSignOut}>
+                ออกจากระบบ
+              </button>
             )}
             <button
               id="btn-mode-toggle"
@@ -288,17 +378,26 @@ export default function App() {
 
       {mode === 'admin' ? (
         <main>
-          <TeacherAdmin onQuestionChanged={loadActiveQuestion} />
+          <TeacherAdmin
+            firebaseUser={firebaseUser}
+            isTeacher={isTeacher}
+            onSignInGoogle={handleGoogleAdminSignIn}
+            onSignOutGoogle={handleSignOut}
+            popupBlocked={popupBlocked}
+            onQuestionChanged={loadActiveQuestion}
+          />
         </main>
       ) : (
         <main className="shell">
-          {!student ? (
+          {!workspaceReady ? (
             <StudentGate
               unit={unit}
               question={question}
-              onLogin={handleStudentLogin}
+              firebaseUser={firebaseUser}
+              onEnterWorkspace={handleEnterWorkspace}
               loading={busy}
               error={error}
+              popupBlocked={popupBlocked}
             />
           ) : (
             <>
